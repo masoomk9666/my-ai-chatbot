@@ -194,4 +194,34 @@ class My_AI_Site_Indexer {
 
         return $chunks;
     }
+
+        /**
+     * Return all published post IDs for indexed post types.
+     */
+    public function get_all_post_ids() {
+        $post_types = $this->get_indexed_post_types();
+        $args = [
+            'post_type'      => $post_types,
+            'post_status'    => 'publish',
+            'posts_per_page' => -1,
+            'fields'         => 'ids',
+            'no_found_rows'  => true
+        ];
+        $query = new WP_Query($args);
+        return array_map('intval', $query->posts);
+    }
+
+    /**
+     * Index a batch of post IDs. Returns count of posts attempted.
+     */
+    public function index_post_ids($ids) {
+        $count = 0;
+        foreach ($ids as $id) {
+            $id = intval($id);
+            if ($id <= 0) continue;
+            $this->index_post($id);
+            $count++;
+        }
+        return $count;
+    }
 }

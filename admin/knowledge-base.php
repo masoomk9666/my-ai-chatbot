@@ -59,14 +59,6 @@ function my_ai_chatbot_kb_page() {
         } elseif ($action === 'regenerate_embeddings') {
             $count = my_ai_chatbot_regenerate_all_embeddings();
             $message = 'Embeddings regenerated for ' . $count . ' entries.';
-        } elseif ($action === 'index_site_content') {
-            $indexer = new My_AI_Site_Indexer();
-            $count = $indexer->index_all_content();
-            $message = 'Site content indexed: ' . $count . ' posts/pages processed.';
-        } elseif ($action === 'clear_site_index') {
-            $indexer = new My_AI_Site_Indexer();
-            $indexer->clear_site_index();
-            $message = 'Site content index cleared.';
         }
     }
 
@@ -88,19 +80,22 @@ function my_ai_chatbot_kb_page() {
 
         <h2>Site Content Indexing</h2>
         <p>
-            Index your published posts, pages, and selected custom post types so the chatbot can answer from your website content.
+            Index your published posts, pages, and selected custom post types so the chatbot can answer
+            from your website content. A live progress bar shows indexing status without reloading the page.
             New or updated content is automatically re-indexed when saved.
         </p>
-        <form method="post" action="" style="display:inline-block;margin-right:10px;">
-            <?php wp_nonce_field('my_ai_kb_nonce'); ?>
-            <input type="hidden" name="my_ai_kb_action" value="index_site_content" />
-            <?php submit_button('Index All Site Content', 'primary', 'submit', false); ?>
-        </form>
-        <form method="post" action="" style="display:inline-block;" onsubmit="return confirm('Clear all indexed site content? Manual knowledge base entries will remain.');">
-            <?php wp_nonce_field('my_ai_kb_nonce'); ?>
-            <input type="hidden" name="my_ai_kb_action" value="clear_site_index" />
-            <?php submit_button('Clear Site Index', 'secondary', 'submit', false); ?>
-        </form>
+        <button type="button" id="my-ai-index-start-btn" class="button button-primary">Index All Site Content</button>
+        <button type="button" id="my-ai-index-clear-btn" class="button">Clear Site Index</button>
+
+        <div id="my-ai-index-progress" style="display:none;">
+            <div class="my-ai-progress-bar">
+                <div class="my-ai-progress-fill" style="width:0%;"></div>
+            </div>
+            <div class="my-ai-progress-text">
+                <span id="my-ai-progress-percent">0%</span>
+                <span id="my-ai-progress-detail"></span>
+            </div>
+        </div>
 
         <hr />
 
@@ -145,18 +140,23 @@ function my_ai_chatbot_kb_page() {
             <input type="file" name="kb_file" accept=".txt,.md,.pdf" />
             <?php submit_button('Upload', 'secondary', 'submit', false); ?>
             <p class="description">
-                TXT/MD: paragraphs separated by a blank line become separate entries.<br>
-                PDF: text is extracted using Gemini, then split into chunks and embedded.
+                <strong>TXT/MD:</strong> paragraphs separated by a blank line become separate entries.<br>
+                <strong>PDF:</strong> text is extracted using Gemini, then split into chunks and embedded.
+                Max file size: 20 MB.
             </p>
         </form>
 
         <hr />
 
         <h2>Maintenance</h2>
-        <form method="post" action="" onsubmit="return confirm('Regenerate embeddings for ALL entries using the current embedding model?');">
+        <form method="post" action=""
+              onsubmit="return confirm('Regenerate embeddings for ALL entries using the current embedding model? This may take a while.');">
             <?php wp_nonce_field('my_ai_kb_nonce'); ?>
             <input type="hidden" name="my_ai_kb_action" value="regenerate_embeddings" />
             <?php submit_button('Regenerate All Embeddings', 'secondary', 'submit', false); ?>
+            <p class="description">
+                Run this after switching embedding models. Vector search results will be incorrect until old embeddings are regenerated.
+            </p>
         </form>
 
         <hr />
@@ -167,7 +167,7 @@ function my_ai_chatbot_kb_page() {
                 <tr>
                     <th style="width:60px;">ID</th>
                     <th>Title</th>
-                    <th>Source</th>
+                    <th style="width:150px;">Source</th>
                     <th>Content Preview</th>
                     <th style="width:180px;">Actions</th>
                 </tr>
@@ -182,19 +182,23 @@ function my_ai_chatbot_kb_page() {
                             <td><?php echo esc_html($entry->title); ?></td>
                             <td>
                                 <?php
-                                if ($entry->source_type === 'kb') {
+                                if (isset($entry->source_type) && $entry->source_type === 'kb') {
                                     echo 'Manual KB';
-                                } else {
+                                } elseif (isset($entry->source_type)) {
                                     echo esc_html($entry->source_type) . ' #' . intval($entry->source_id);
+                                } else {
+                                    echo 'Manual KB';
                                 }
                                 ?>
                             </td>
                             <td><?php echo esc_html(wp_trim_words($entry->content, 15)); ?></td>
                             <td>
-                                <?php if ($entry->source_type === 'kb'): ?>
-                                    <a href="<?php echo esc_url(admin_url('admin.php?page=my-ai-chatbot-kb&edit=' . intval($entry->id))); ?>" class="button button-small">Edit</a>
+                                <?php if (!isset($entry->source_type) || $entry->source_type === 'kb'): ?>
+                                    <a href="<?php echo esc_url(admin_url('admin.php?page=my-ai-chatbot-kb&edit=' . intval($entry->id))); ?>"
+                                       class="button button-small">Edit</a>
                                 <?php endif; ?>
-                                <form method="post" action="" style="display:inline;" onsubmit="return confirm('Delete this entry?');">
+                                <form method="post" action="" style="display:inline;"
+                                      onsubmit="return confirm('Delete this entry?');">
                                     <?php wp_nonce_field('my_ai_kb_nonce'); ?>
                                     <input type="hidden" name="my_ai_kb_action" value="delete" />
                                     <input type="hidden" name="id" value="<?php echo intval($entry->id); ?>" />
@@ -251,7 +255,9 @@ function my_ai_chatbot_process_upload($file) {
     $count = 0;
     foreach ($paragraphs as $para) {
         $para = trim($para);
-        if (empty($para)) continue;
+        if (empty($para)) {
+            continue;
+        }
 
         $lines = explode("\n", $para, 2);
         $title = mb_substr($lines[0], 0, 200);
@@ -285,7 +291,9 @@ function my_ai_chatbot_process_pdf_upload($file) {
 
     foreach ($chunks as $chunk) {
         $chunk = trim($chunk);
-        if (mb_strlen($chunk) < 20) continue;
+        if (mb_strlen($chunk) < 20) {
+            continue;
+        }
 
         $title = mb_substr($base_title, 0, 200);
         $embedding = my_ai_chatbot_generate_embedding_for_content($chunk);
@@ -305,10 +313,15 @@ function my_ai_chatbot_chunk_text($text) {
 
     foreach ($paragraphs as $para) {
         $para = trim($para);
-        if (empty($para)) continue;
+        if (empty($para)) {
+            continue;
+        }
 
         if (mb_strlen($para) > 2000) {
             $sentences = preg_split('/(?<=[.!?])\s+/', $para, -1, PREG_SPLIT_NO_EMPTY);
+            if (!is_array($sentences)) {
+                $sentences = [$para];
+            }
             foreach ($sentences as $sentence) {
                 if (mb_strlen($current) + mb_strlen($sentence) > 2000 && !empty($current)) {
                     $chunks[] = $current;
